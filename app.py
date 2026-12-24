@@ -1,5 +1,5 @@
 import streamlit as st
-from transformers import AutoTokenizer, AutoModelForSequenceClassification
+from transformers import AutoTokenizer, AutoModelForSequenceClassification, pipeline
 import torch
 import requests
 
@@ -56,65 +56,60 @@ if st.button("Analyze", type="primary"):
 
 st.divider()
 
-# ── Section 2: Live News ──
-st.header("📰 Live News Sentiment")
-NEWS_API_KEY = st.secrets.get("NEWS_API_KEY", "")
 
+# ── Section 2: Live News ──
+
+st.header("📰 Live News Sentiment")
+
+@st.cache_resource
+def load_news_model():
+    return pipeline("sentiment-analysis",
+                    model="cardiffnlp/twitter-xlm-roberta-base-sentiment")
+
+@st.cache_data(ttl=1800)
+def get_news(topic, key):
+    r = requests.get(
+        "https://newsdata.io/api/1/latest",
+        params={"apikey": key, "qInTitle": topic, "language": "en"},
+        timeout=15,
+    )
+    r.raise_for_status()
+    return r.json().get("results", [])
+
+key = st.secrets.get("NEWSDATA_API_KEY", "")
 topic = st.text_input("Enter news topic:", value="artificial intelligence")
 
 if st.button("Fetch & Analyze News"):
-    if not NEWS_API_KEY:
-        st.error("NewsAPI key not found! Add it to Streamlit secrets.")
-    else:
-        with st.spinner("Fetching news..."):
-            url = f"https://newsapi.org/v2/everything?q={topic}&pageSize=10&apiKey={NEWS_API_KEY}"
-            response = requests.get(url)
-            data = response.json()
+    if not key:
+        st.error("Add NEWSDATA_API_KEY to Streamlit secrets.")
+        st.stop()
+    try:
+        with st.spinner("Fetching and analyzing..."):
+            articles = get_news(topic, key)
+            # remove duplicate headlines
+            unique = list({a["title"].lower(): a for a in articles if a.get("title")}.values())
+            results = load_news_model()([a["title"] for a in unique]) if unique else []
+    except requests.RequestException:
+        st.error("Couldn't fetch news. Check your key or try again later.")
+        st.stop()
 
-        if data.get("articles"):
-            positive = 0
-            negative = 0
+    if not unique:
+        st.info("No articles found. Try a broader topic.")
+        st.stop()
 
-            for article in data["articles"]:
-                title = article.get("title", "")
-                if not title:
-                    continue
-                pred, confidence = predict(title)
+    counts = {"positive": 0, "neutral": 0, "negative": 0}
+    icons = {"positive": "🟢", "neutral": "⚪", "negative": "🔴"}
+    for a, res in zip(unique, results):
+        label = res["label"].lower()
+        counts[label] += 1
+        with st.container(border=True):
+            st.markdown(f"{icons[label]} **{label.title()}** ({res['score']:.0%})")
+            st.write(a["title"])
+            if a.get("link"):
+                st.link_button("Read article", a["link"])
 
-                if pred == 1:
-                    positive += 1
-                    bg, border, icon = "#0f3d24", "#4ade80", "✅"
-                else:
-                    negative += 1
-                    bg, border, icon = "#4c0519", "#f87171", "❌"
-
-                st.markdown(
-                    f"""
-                    <div style="
-                        background:{bg};
-                        border:1px solid {border};
-                        border-radius:8px;
-                        padding:0.8rem 1rem;
-                        margin-bottom:0.6rem;
-                        white-space:normal;
-                        word-wrap:break-word;
-                        overflow-wrap:break-word;
-                        line-height:1.5;
-                        color:#e2e8f0;
-                    ">
-                        {icon} {title} &nbsp;<b>({confidence:.1f}%)</b>
-                    </div>
-                    """,
-                    unsafe_allow_html=True
-                )
-
-            st.divider()
-            total = positive + negative
-            st.metric("Overall Mood", 
-                      "🟢 Positive" if positive > negative else "🔴 Negative",
-                      f"{positive} positive, {negative} negative out of {total} articles")
-        else:
-            st.error("No articles found. Try a different topic.")
+    for col, (name, n) in zip(st.columns(3), counts.items()):
+        col.metric(name.title(), n)
 
 st.divider()
-st.caption("Trained on English Yelp reviews | Zero-shot multilingual via mBERT")
+st.caption("Text box: fine-tuned mBERT | News: XLM-RoBERTa (positive/neutral/negative)")
