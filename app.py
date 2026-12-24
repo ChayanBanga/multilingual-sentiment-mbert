@@ -57,59 +57,45 @@ if st.button("Analyze", type="primary"):
 st.divider()
 
 
-# ── Section 2: Live News ──
+# ── Section 2: Movie Reviews ──
+st.header("🎬 Movie Review Sentiment")
+key = st.secrets.get("TMDB_API_KEY", "")
 
-st.header("📰 Live News Sentiment")
-
-@st.cache_resource
-def load_news_model():
-    return pipeline("sentiment-analysis",
-                    model="cardiffnlp/twitter-xlm-roberta-base-sentiment")
-
-@st.cache_data(ttl=1800)
-def get_news(topic, key):
-    r = requests.get(
-        "https://newsdata.io/api/1/latest",
-        params={"apikey": key, "qInTitle": topic, "language": "en"},
-        timeout=15,
-    )
+def tmdb(path, **params):
+    r = requests.get(f"https://api.themoviedb.org/3/{path}",
+                     params={"api_key": key, **params}, timeout=15)
     r.raise_for_status()
     return r.json().get("results", [])
 
-key = st.secrets.get("NEWSDATA_API_KEY", "")
-topic = st.text_input("Enter news topic:", value="artificial intelligence")
+name = st.text_input("Enter a movie name:", value="Inception")
 
-if st.button("Fetch & Analyze News"):
+if st.button("Analyze Reviews"):
     if not key:
-        st.error("Add NEWSDATA_API_KEY to Streamlit secrets.")
+        st.error("Add TMDB_API_KEY to Streamlit secrets.")
         st.stop()
     try:
-        with st.spinner("Fetching and analyzing..."):
-            articles = get_news(topic, key)
-            # remove duplicate headlines
-            unique = list({a["title"].lower(): a for a in articles if a.get("title")}.values())
-            results = load_news_model()([a["title"] for a in unique]) if unique else []
+        movies = tmdb("search/movie", query=name)
+        reviews = tmdb(f"movie/{movies[0]['id']}/reviews") if movies else []
     except requests.RequestException:
-        st.error("Couldn't fetch news. Check your key or try again later.")
+        st.error("Couldn't reach TMDB. Check your key and try again.")
         st.stop()
 
-    if not unique:
-        st.info("No articles found. Try a broader topic.")
+    if not reviews:
+        st.info("No movie or reviews found. Try another title.")
         st.stop()
 
-    counts = {"positive": 0, "neutral": 0, "negative": 0}
-    icons = {"positive": "🟢", "neutral": "⚪", "negative": "🔴"}
-    for a, res in zip(unique, results):
-        label = res["label"].lower()
-        counts[label] += 1
-        with st.container(border=True):
-            st.markdown(f"{icons[label]} **{label.title()}** ({res['score']:.0%})")
-            st.write(a["title"])
-            if a.get("link"):
-                st.link_button("Read article", a["link"])
+    st.subheader(f"{movies[0]['title']} ({movies[0].get('release_date', '')[:4]})")
+    positive = 0
+    for rev in reviews[:10]:
+        pred, confidence = predict(rev["content"])
+        positive += int(pred == 1)
+        label = "✅ Positive" if pred == 1 else "❌ Negative"
+        with st.expander(f"{label} ({confidence:.1f}%) by {rev['author']}"):
+            st.write(rev["content"])
 
-    for col, (name, n) in zip(st.columns(3), counts.items()):
-        col.metric(name.title(), n)
+    total = len(reviews[:10])
+    st.metric("Positive reviews", f"{positive} of {total}")
 
 st.divider()
-st.caption("Text box: fine-tuned mBERT | News: XLM-RoBERTa (positive/neutral/negative)")
+st.caption("This product uses the TMDB API but is not endorsed or certified by TMDB.")
+
