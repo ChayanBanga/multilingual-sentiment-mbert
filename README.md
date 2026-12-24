@@ -1,6 +1,6 @@
 # 🌍 Multilingual Sentiment Analyzer
 
-Fine-tuned mBERT model for sentiment analysis across 100+ languages.
+Fine-tuned mBERT model for sentiment analysis across Many languages.
 Trained only on English data — zero-shot transfer to other languages.
 
 ## 🚀 Live Demo
